@@ -1,7 +1,6 @@
 package com.example.autofill.new_fckn_autofill
 
 import android.app.assist.AssistStructure
-import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
@@ -35,6 +34,7 @@ class MyAutofillService : AutofillService() {
 
         val contexts = request.fillContexts
         if (contexts.isEmpty()) {
+            Log.d(TAG, "No fill contexts, returning null response")
             callback.onSuccess(null)
             return
         }
@@ -47,39 +47,66 @@ class MyAutofillService : AutofillService() {
             "parsed usernameId=${parsed.usernameId}, passwordId=${parsed.passwordId}"
         )
 
-        // Na początek obsługujemy tylko formularze, gdzie znaleźliśmy oba pola.
-        if (parsed.usernameId == null || parsed.passwordId == null) {
+        val usernameId = parsed.usernameId
+        val passwordId = parsed.passwordId
+
+        if (usernameId == null && passwordId == null) {
+            Log.d(TAG, "No autofillable fields found, returning null response")
             callback.onSuccess(null)
             return
         }
 
-        val usernameId = parsed.usernameId!!
-        val passwordId = parsed.passwordId!!
+        val usernamePresentation =
+            RemoteViews(packageName, R.layout.autofill_dataset_item).apply {
+                setTextViewText(android.R.id.text1, "Uzupełnij login test@example.com")
+            }
 
-        val presentation = RemoteViews(packageName, R.layout.autofill_dataset_item).apply {
-            setTextViewText(android.R.id.text1, "Wypełnij test@example.com")
+        val passwordPresentation =
+            RemoteViews(packageName, R.layout.autofill_dataset_item).apply {
+                setTextViewText(android.R.id.text1, "Uzupełnij zapisane dane")
+            }
+
+        val datasetBuilder = Dataset.Builder()
+
+        if (usernameId != null) {
+            datasetBuilder.setValue(
+                usernameId,
+                AutofillValue.forText(TEST_USERNAME),
+                usernamePresentation
+            )
         }
 
-        val dataset = Dataset.Builder(presentation)
-            .setValue(
-                usernameId,
-                AutofillValue.forText(TEST_USERNAME)
-            )
-            .setValue(
+        if (passwordId != null) {
+            datasetBuilder.setValue(
                 passwordId,
-                AutofillValue.forText(TEST_PASSWORD)
+                AutofillValue.forText(TEST_PASSWORD),
+                passwordPresentation
             )
-            .build()
+        }
 
-        val saveInfo = SaveInfo.Builder(
-            SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD,
-            arrayOf(usernameId, passwordId)
-        ).build()
+        val dataset = datasetBuilder.build()
 
-        val response = FillResponse.Builder()
+        val requiredIds = mutableListOf<AutofillId>()
+        if (usernameId != null) requiredIds.add(usernameId)
+        if (passwordId != null) requiredIds.add(passwordId)
+
+        val responseBuilder = FillResponse.Builder()
             .addDataset(dataset)
-            .setSaveInfo(saveInfo)
-            .build()
+
+        if (requiredIds.isNotEmpty()) {
+            val saveInfo = SaveInfo.Builder(
+                SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD,
+                requiredIds.toTypedArray()
+            ).build()
+            responseBuilder.setSaveInfo(saveInfo)
+        }
+
+        val response = responseBuilder.build()
+
+        Log.d(
+            TAG,
+            "Returning FillResponse. usernameId=$usernameId passwordId=$passwordId requiredIds=${requiredIds.size}"
+        )
 
         callback.onSuccess(response)
     }
@@ -168,10 +195,11 @@ class MyAutofillService : AutofillService() {
         val idEntry = node.idEntry
         val className = node.className
         val text = node.text?.toString()
+        val focused = node.isFocused
 
         Log.d(
             TAG,
-            "class=$className idEntry=$idEntry hint=$hint autofillHints=$autofillHints text=$text autofillId=$autofillId"
+            "class=$className idEntry=$idEntry hint=$hint autofillHints=$autofillHints text=$text autofillId=$autofillId focused=$focused"
         )
     }
 
